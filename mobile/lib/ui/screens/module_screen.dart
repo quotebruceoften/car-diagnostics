@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../brands/brand.dart';
 import '../../brands/scanner.dart';
+import '../../core/error_log.dart';
 import '../../core/hex.dart';
 import '../session.dart';
 import '../widgets/common.dart';
@@ -35,7 +36,8 @@ class _ModuleScreenState extends State<ModuleScreen> {
     );
     if (!ok || !mounted) return;
     try {
-      await ModuleScanner(session.transport, session.brand).client(widget.module).clearDtcs();
+      final how = await ModuleScanner(session.transport, session.brand).clearFaults(widget.module);
+      if (how != 'standard clear') ErrorLog.instance.record('${widget.module.name}: faults cleared with the $how');
       HapticFeedback.mediumImpact();
       if (mounted) showMessage(context, 'Fault memory cleared');
     } catch (e) {

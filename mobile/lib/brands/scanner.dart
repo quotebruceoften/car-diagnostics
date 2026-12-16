@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../core/errors.dart';
 import '../core/hex.dart';
 import '../core/obd/dtc.dart';
+import '../core/obd/obd_client.dart';
 import '../core/transport/transport.dart';
 import '../core/uds/uds_client.dart';
 import 'brand.dart';
@@ -40,6 +41,41 @@ class ModuleScanner {
   final Brand brand;
 
   UdsClient client(ModuleDef m) => UdsClient(transport, m.txId, rxId: m.rxId);
+
+  /// Erases a module's fault memory. Returns how, for the log.
+  ///
+  /// Not every module takes the standard UDS clear (0x14) as it is: the
+  /// owner's engine answers "service not supported". Then it is tried in the
+  /// extended session, and for the engine and gearbox (OBD addresses
+  /// 0x7E0-0x7E7) with the OBD clear (mode 04), which VW engines apply to
+  /// their whole fault memory.
+  Future<String> clearFaults(ModuleDef m) async {
+    final uds = client(m);
+    try {
+      await uds.clearDtcs();
+      return 'standard clear';
+    } on NegativeResponseException catch (first) {
+      if (!const {0x11, 0x12, 0x22, 0x7F}.contains(first.nrc)) rethrow;
+      try {
+        await uds.diagnosticSessionControl(extendedSession);
+        await uds.clearDtcs();
+        return 'standard clear in the extended session';
+      } on CarDiagException {
+        // Fall through to the OBD clear, or report the first refusal.
+      } finally {
+        try {
+          await uds.diagnosticSessionControl(defaultSession);
+        } on CarDiagException {
+          // It returns to its normal session by itself.
+        }
+      }
+      if (m.txId >= 0x7E0 && m.txId <= 0x7E7) {
+        final acked = await ObdClient(transport, txId: m.txId).clearDtcs();
+        if (acked.isNotEmpty) return 'OBD clear (mode 04)';
+      }
+      rethrow;
+    }
+  }
 
   /// Probes one module. With [full], reads every identification DID.
   Future<ModuleInfo> probe(ModuleDef m, {bool full = false}) async {

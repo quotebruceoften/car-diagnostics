@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cardiag_mobile/brands/scanner.dart';
+import 'package:cardiag_mobile/brands/vag.dart';
 import 'package:cardiag_mobile/core/alerts.dart';
 import 'package:cardiag_mobile/core/battery.dart';
 import 'package:cardiag_mobile/core/data_backup.dart';
@@ -292,6 +294,38 @@ void main() {
       expect(spokenValue('Coolant temperature', '112', '°C'), 'Coolant temperature 112 degrees');
       expect(spokenValue('Control module voltage', '11.6', 'V'), 'Control module voltage 11.6 volts');
       expect(spokenValue('Engine speed', '6100', 'rpm'), 'Engine speed 6100 R P M');
+    });
+  });
+
+  group('clearing faults', () {
+    test('an engine that refuses the standard clear is cleared with the OBD clear', () async {
+      final v = Vehicle.demoGolf();
+      final engine = v.ecus.firstWhere((e) => e.txId == 0x7E0);
+      final refusing = ObdEcu(
+        engine.name,
+        0x7E0,
+        0x7E8,
+        udsDtcs: [('P0366', 0x00, 0x08)],
+        stored: const ['P0366'],
+        refusesUdsClear: true,
+      );
+      v.ecus[v.ecus.indexOf(engine)] = refusing;
+      final brand = VagBrand();
+      final def = brand.modules.firstWhere((m) => m.address == '01');
+      final scanner = ModuleScanner(SimulatorTransport(v), brand);
+
+      await expectLater(scanner.client(def).clearDtcs(), throwsA(isA<NegativeResponseException>()));
+      expect(await scanner.clearFaults(def), 'OBD clear (mode 04)');
+      expect(refusing.udsDtcs, isEmpty);
+      expect(refusing.stored, isEmpty);
+      expect(refusing.session, 0x01);
+    });
+
+    test('other modules keep the standard clear', () async {
+      final v = Vehicle.demoGolf();
+      final brand = VagBrand();
+      final def = brand.modules.firstWhere((m) => m.address == '09');
+      expect(await ModuleScanner(SimulatorTransport(v), brand).clearFaults(def), 'standard clear');
     });
   });
 

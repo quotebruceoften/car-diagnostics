@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../brands/scanner.dart';
+import '../../core/error_log.dart';
 import '../../core/history.dart';
 import '../scan_state.dart';
 import '../session.dart';
@@ -107,7 +108,8 @@ class _ScanScreenState extends State<ScanScreen> {
     final scanner = ModuleScanner(session.transport, session.brand);
     for (final m in withFaults) {
       try {
-        await scanner.client(m.def).clearDtcs();
+        final how = await scanner.clearFaults(m.def);
+        if (how != 'standard clear') ErrorLog.instance.record('${m.def.name}: faults cleared with the $how');
       } catch (e) {
         _clearFailures.add('${m.def.name}: ${errorText(e)}');
       }

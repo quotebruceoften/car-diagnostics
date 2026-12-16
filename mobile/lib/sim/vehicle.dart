@@ -23,6 +23,7 @@ class VirtualEcu {
     Map<int, List<int>> extendedDids = const {},
     List<(String, int, int)> udsDtcs = const [],
     this.requiresFingerprint = false,
+    this.refusesUdsClear = false,
   }) : dids = {for (final e in dids.entries) e.key: Uint8List.fromList(e.value)},
        writableDids = {...writableDids},
        securedDids = {...securedDids},
@@ -55,6 +56,10 @@ class VirtualEcu {
   final bool requiresFingerprint;
   bool _fingerprinted = false;
 
+  /// Like the owner's engine (04E906016CH): refuses UDS 0x14 with
+  /// "service not supported"; its faults clear with OBD mode 04.
+  final bool refusesUdsClear;
+
   bool get obd => false;
   int session = 0x01;
   bool unlocked = false;
@@ -68,7 +73,7 @@ class VirtualEcu {
     return switch (sid) {
       0x10 => _session(p),
       0x11 => _reset(p),
-      0x14 => _clear(p),
+      0x14 => refusesUdsClear ? _nrc(0x14, 0x11) : _clear(p),
       0x19 => _readDtcs(p),
       0x22 => _readDid(p),
       0x27 => _security(p),
@@ -173,10 +178,14 @@ class VirtualEcu {
 
   Uint8List _clear(Uint8List p) {
     if (p.length != 4) return _nrc(0x14, 0x13);
-    // Faults that are still present come straight back, like in a real car.
+    clearMemory();
+    return _b([0x54]);
+  }
+
+  /// Faults that are still present come straight back, like in a real car.
+  void clearMemory() {
     udsDtcs.removeWhere((d) => d.$3 & 0x01 == 0);
     clearObd();
-    return _b([0x54]);
   }
 }
 
@@ -188,6 +197,7 @@ class ObdEcu extends VirtualEcu {
     super.rxId, {
     super.dids,
     super.udsDtcs,
+    super.refusesUdsClear,
     this.vin = '',
     List<String> stored = const [],
     List<String> pending = const [],
@@ -278,7 +288,8 @@ class ObdEcu extends VirtualEcu {
       return Uint8List.fromList([mode + 0x40, codes.length, for (final c in codes) ...encodeDtc(c)]);
     }
     if (mode == 0x04) {
-      clearObd();
+      // VW engines clear their whole fault memory on an OBD clear.
+      clearMemory();
       return Uint8List.fromList([0x44]);
     }
     if (mode == 0x09 && p.length >= 2 && p[1] == 0x02 && vin.isNotEmpty) {
