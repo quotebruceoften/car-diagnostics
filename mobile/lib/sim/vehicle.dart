@@ -198,6 +198,7 @@ class ObdEcu extends VirtualEcu {
     super.dids,
     super.udsDtcs,
     super.refusesUdsClear,
+    this.refusesObdClear = false,
     this.vin = '',
     List<String> stored = const [],
     List<String> pending = const [],
@@ -211,6 +212,8 @@ class ObdEcu extends VirtualEcu {
     }
   }
 
+  /// Answers the OBD clear (mode 04) with "conditions not correct".
+  final bool refusesObdClear;
   final String vin;
   final List<String> stored;
   final List<String> pending;
@@ -287,6 +290,7 @@ class ObdEcu extends VirtualEcu {
       final codes = mode == 0x03 ? stored : (mode == 0x07 ? pending : permanent);
       return Uint8List.fromList([mode + 0x40, codes.length, for (final c in codes) ...encodeDtc(c)]);
     }
+    if (mode == 0x04 && refusesObdClear) return Uint8List.fromList([0x7F, 0x04, 0x22]);
     if (mode == 0x04) {
       // VW engines clear their whole fault memory on an OBD clear.
       clearMemory();

@@ -321,6 +321,41 @@ void main() {
       expect(refusing.session, 0x01);
     });
 
+    test('when every way is refused, the error lists each attempt', () async {
+      final v = Vehicle.demoGolf();
+      final engine = v.ecus.firstWhere((e) => e.txId == 0x7E0);
+      final refusing = ObdEcu(
+        engine.name,
+        0x7E0,
+        0x7E8,
+        udsDtcs: [('P0366', 0x00, 0x08)],
+        refusesUdsClear: true,
+        refusesObdClear: true,
+      );
+      v.ecus[v.ecus.indexOf(engine)] = refusing;
+      final brand = VagBrand();
+      final def = brand.modules.firstWhere((m) => m.address == '01');
+      final scanner = ModuleScanner(SimulatorTransport(v), brand);
+
+      await expectLater(
+        scanner.clearFaults(def),
+        throwsA(
+          isA<ClearRefusedException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('standard clear: service not supported (NRC 0x11)'),
+              contains('extended session: opened'),
+              contains('clear in extended session: service not supported (NRC 0x11)'),
+              contains('OBD clear: conditions not correct (NRC 0x22)'),
+            ),
+          ),
+        ),
+      );
+      expect(refusing.udsDtcs, isNotEmpty);
+      expect(refusing.session, 0x01);
+    });
+
     test('other modules keep the standard clear', () async {
       final v = Vehicle.demoGolf();
       final brand = VagBrand();

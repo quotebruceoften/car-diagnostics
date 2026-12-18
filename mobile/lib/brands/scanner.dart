@@ -3,10 +3,14 @@ import 'dart:typed_data';
 import '../core/errors.dart';
 import '../core/hex.dart';
 import '../core/obd/dtc.dart';
-import '../core/obd/obd_client.dart';
 import '../core/transport/transport.dart';
 import '../core/uds/uds_client.dart';
 import 'brand.dart';
+
+/// Every way of clearing a module's faults was refused; the message lists each.
+class ClearRefusedException extends CarDiagException {
+  ClearRefusedException(super.message);
+}
 
 class ModuleInfo {
   ModuleInfo(this.def, {required this.present, this.identification = const {}, this.dtcs, this.coding, this.error});
@@ -51,30 +55,48 @@ class ModuleScanner {
   /// their whole fault memory.
   Future<String> clearFaults(ModuleDef m) async {
     final uds = client(m);
+    final steps = <String>[];
+    String why(Object e) => e is NegativeResponseException
+        ? '${nrcNames[e.nrc] ?? 'refused'} (NRC 0x${e.nrc.toRadixString(16).toUpperCase().padLeft(2, '0')})'
+        : '$e';
     try {
       await uds.clearDtcs();
       return 'standard clear';
     } on NegativeResponseException catch (first) {
       if (!const {0x11, 0x12, 0x22, 0x7F}.contains(first.nrc)) rethrow;
+      steps.add('standard clear: ${why(first)}');
+    }
+    try {
+      await uds.diagnosticSessionControl(extendedSession);
+      steps.add('extended session: opened');
       try {
-        await uds.diagnosticSessionControl(extendedSession);
         await uds.clearDtcs();
         return 'standard clear in the extended session';
+      } on CarDiagException catch (e) {
+        steps.add('clear in extended session: ${why(e)}');
+      }
+    } on CarDiagException catch (e) {
+      steps.add('extended session: ${why(e)}');
+    } finally {
+      try {
+        await uds.diagnosticSessionControl(defaultSession);
       } on CarDiagException {
-        // Fall through to the OBD clear, or report the first refusal.
-      } finally {
-        try {
-          await uds.diagnosticSessionControl(defaultSession);
-        } on CarDiagException {
-          // It returns to its normal session by itself.
-        }
+        // It returns to its normal session by itself.
       }
-      if (m.txId >= 0x7E0 && m.txId <= 0x7E7) {
-        final acked = await ObdClient(transport, txId: m.txId).clearDtcs();
-        if (acked.isNotEmpty) return 'OBD clear (mode 04)';
-      }
-      rethrow;
     }
+    if (m.txId >= 0x7E0 && m.txId <= 0x7E7) {
+      try {
+        final replies = await transport.send(m.txId, const [0x04], rxId: m.rxId);
+        if (replies.any((r) => r.data.isNotEmpty && r.data[0] == 0x44)) return 'OBD clear (mode 04)';
+        final refusal = replies.where((r) => r.data.length >= 3 && r.data[0] == 0x7F).firstOrNull;
+        steps.add(refusal != null
+            ? 'OBD clear: ${why(NegativeResponseException(0x04, refusal.data[2]))}'
+            : 'OBD clear: no reply');
+      } on CarDiagException catch (e) {
+        steps.add('OBD clear: ${why(e)}');
+      }
+    }
+    throw ClearRefusedException('${m.name} would not clear. Tried: ${steps.join('; ')}.');
   }
 
   /// Probes one module. With [full], reads every identification DID.
