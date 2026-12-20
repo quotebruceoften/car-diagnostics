@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cardiag_mobile/brands/scanner.dart';
 import 'package:cardiag_mobile/brands/vag.dart';
@@ -308,6 +309,7 @@ void main() {
         udsDtcs: [('P0366', 0x00, 0x08)],
         stored: const ['P0366'],
         refusesUdsClear: true,
+        refusesPhysicalObdClear: true,
       );
       v.ecus[v.ecus.indexOf(engine)] = refusing;
       final brand = VagBrand();
@@ -324,13 +326,12 @@ void main() {
     test('when every way is refused, the error lists each attempt', () async {
       final v = Vehicle.demoGolf();
       final engine = v.ecus.firstWhere((e) => e.txId == 0x7E0);
-      final refusing = ObdEcu(
+      final refusing = _NoObdClearEcu(
         engine.name,
         0x7E0,
         0x7E8,
         udsDtcs: [('P0366', 0x00, 0x08)],
         refusesUdsClear: true,
-        refusesObdClear: true,
       );
       v.ecus[v.ecus.indexOf(engine)] = refusing;
       final brand = VagBrand();
@@ -538,4 +539,12 @@ class _DroppingTransport implements Transport {
 
   @override
   Future<void> close() async {}
+}
+
+/// An engine that refuses every OBD clear, however it is sent.
+class _NoObdClearEcu extends ObdEcu {
+  _NoObdClearEcu(super.name, super.txId, super.rxId, {super.udsDtcs, super.refusesUdsClear});
+
+  @override
+  Uint8List? handleObd(Uint8List p) => p[0] == 0x04 ? Uint8List.fromList([0x7F, 0x04, 0x22]) : super.handleObd(p);
 }

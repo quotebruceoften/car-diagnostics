@@ -63,6 +63,9 @@ class VirtualEcu {
   bool get obd => false;
   int session = 0x01;
   bool unlocked = false;
+
+  /// Whether the request being handled was sent to every OBD module (0x7DF).
+  bool functionalRequest = false;
   Uint8List? _seed;
   int _failedKeys = 0;
   final _random = Random();
@@ -198,7 +201,7 @@ class ObdEcu extends VirtualEcu {
     super.dids,
     super.udsDtcs,
     super.refusesUdsClear,
-    this.refusesObdClear = false,
+    this.refusesPhysicalObdClear = false,
     this.vin = '',
     List<String> stored = const [],
     List<String> pending = const [],
@@ -212,8 +215,10 @@ class ObdEcu extends VirtualEcu {
     }
   }
 
-  /// Answers the OBD clear (mode 04) with "conditions not correct".
-  final bool refusesObdClear;
+  /// Answers an OBD clear (mode 04) sent to it alone with "conditions not
+  /// correct", and takes it only when sent to every OBD module, as the
+  /// owner's engine does.
+  final bool refusesPhysicalObdClear;
   final String vin;
   final List<String> stored;
   final List<String> pending;
@@ -290,7 +295,7 @@ class ObdEcu extends VirtualEcu {
       final codes = mode == 0x03 ? stored : (mode == 0x07 ? pending : permanent);
       return Uint8List.fromList([mode + 0x40, codes.length, for (final c in codes) ...encodeDtc(c)]);
     }
-    if (mode == 0x04 && refusesObdClear) return Uint8List.fromList([0x7F, 0x04, 0x22]);
+    if (mode == 0x04 && refusesPhysicalObdClear && !functionalRequest) return Uint8List.fromList([0x7F, 0x04, 0x22]);
     if (mode == 0x04) {
       // VW engines clear their whole fault memory on an OBD clear.
       clearMemory();
@@ -393,7 +398,7 @@ class Vehicle {
     final targets = txId == obdBroadcastId ? ecus.where((e) => e.obd) : [?ecu(txId)];
     return [
       for (final e in targets)
-        if (e.handle(p) case final reply?) (e.rxId, reply),
+        if ((e..functionalRequest = txId == obdBroadcastId).handle(p) case final reply?) (e.rxId, reply),
     ];
   }
 

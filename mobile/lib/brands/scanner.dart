@@ -85,13 +85,21 @@ class ModuleScanner {
       }
     }
     if (m.txId >= 0x7E0 && m.txId <= 0x7E7) {
+      // Sent to every OBD module (0x7DF), as OBD clears are meant to be: the
+      // owner's engine refuses one sent to it alone with "conditions not
+      // correct". This also clears the OBD codes of the gearbox.
       try {
-        final replies = await transport.send(m.txId, const [0x04], rxId: m.rxId);
+        final replies = [
+          for (final r in await transport.send(obdBroadcastId, const [0x04]))
+            if (r.rxId == m.rxId) r,
+        ];
         if (replies.any((r) => r.data.isNotEmpty && r.data[0] == 0x44)) return 'OBD clear (mode 04)';
         final refusal = replies.where((r) => r.data.length >= 3 && r.data[0] == 0x7F).firstOrNull;
-        steps.add(refusal != null
-            ? 'OBD clear: ${why(NegativeResponseException(0x04, refusal.data[2]))}'
-            : 'OBD clear: no reply');
+        steps.add(
+          refusal != null
+              ? 'OBD clear: ${why(NegativeResponseException(0x04, refusal.data[2]))}'
+              : 'OBD clear: no reply',
+        );
       } on CarDiagException catch (e) {
         steps.add('OBD clear: ${why(e)}');
       }
